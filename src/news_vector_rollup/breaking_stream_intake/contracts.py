@@ -162,3 +162,71 @@ class IntakeBatchResult:
             "conflicts": [c.to_dict() for c in self.conflicts],
             "invalid_records": list(self.invalid_records),
         }
+
+
+PREPARE_ACCEPTED = "accepted"
+PREPARE_DEDUP = "dedup"
+PREPARE_CONFLICT = "conflict"
+PREPARE_INVALID = "invalid"
+
+
+@dataclass(frozen=True)
+class PreparedRecord:
+    """Per-record evaluation outcome used by the resumable batch publish gateway.
+
+    Unlike ``IntakeBatchResult`` this preserves the original batch index and the
+    normalized article (when valid) so a retry can rebuild the same deterministic
+    segment without re-running interval persistence and hitting same-window dedup.
+    """
+
+    index: int
+    status: str
+    article_id: str = ""
+    version: int = 0
+    content_hash: str = ""
+    article: NormalizedArticle | None = None
+    window: EffectiveWindow | None = None
+    conflict: IntervalConflictRecord | None = None
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def publishable(self) -> bool:
+        return self.status in (PREPARE_ACCEPTED, PREPARE_DEDUP) and self.article is not None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "status": self.status,
+            "article_id": self.article_id,
+            "version": self.version,
+            "content_hash": self.content_hash,
+            "article": self.article.to_dict() if self.article is not None else None,
+            "window": self.window.to_dict() if self.window is not None else None,
+            "conflict": self.conflict.to_dict() if self.conflict is not None else None,
+            "errors": list(self.errors),
+        }
+
+
+@dataclass(frozen=True)
+class PreparationResult:
+    """Read-only evaluation of a raw batch: per-record decisions plus new windows."""
+
+    records: list[PreparedRecord]
+    new_windows: list[EffectiveWindow]
+
+    @property
+    def accepted_articles(self) -> list[NormalizedArticle]:
+        return [p.article for p in self.records if p.status == PREPARE_ACCEPTED and p.article is not None]
+
+    @property
+    def publishable_records(self) -> list[PreparedRecord]:
+        return [p for p in self.records if p.publishable]
+
+    def to_summary(self) -> dict[str, Any]:
+        return {
+            "total": len(self.records),
+            "accepted_count": sum(1 for p in self.records if p.status == PREPARE_ACCEPTED),
+            "dedup_count": sum(1 for p in self.records if p.status == PREPARE_DEDUP),
+            "conflict_count": sum(1 for p in self.records if p.status == PREPARE_CONFLICT),
+            "invalid_count": sum(1 for p in self.records if p.status == PREPARE_INVALID),
+        }

@@ -12,3 +12,8 @@ dependencies = []
 
 [project.scripts]
 news-vector-rollup = "news_vector_rollup.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"

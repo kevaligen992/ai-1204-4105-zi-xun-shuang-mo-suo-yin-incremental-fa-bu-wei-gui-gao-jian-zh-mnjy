@@ -5,6 +5,8 @@ from news_vector_rollup.breaking_stream_intake.contracts import (
     IntakeBatchResult,
     IntervalConflictRecord,
     NormalizedArticle,
+    PreparationResult,
+    PreparedRecord,
     RawNewsEvent,
 )
 from news_vector_rollup.breaking_stream_intake.service import BreakingStreamIntakeService
@@ -15,5 +17,7 @@ __all__ = [
     "IntakeBatchResult",
     "IntervalConflictRecord",
     "NormalizedArticle",
+    "PreparationResult",
+    "PreparedRecord",
     "RawNewsEvent",
 ]

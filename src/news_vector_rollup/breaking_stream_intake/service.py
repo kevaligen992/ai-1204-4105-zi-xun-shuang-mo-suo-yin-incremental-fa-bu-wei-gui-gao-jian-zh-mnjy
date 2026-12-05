@@ -12,7 +12,13 @@ from news_vector_rollup.breaking_stream_intake.contracts import (
     IntakeBatchResult,
     IntervalConflictRecord,
     NormalizedArticle,
+    PreparationResult,
+    PreparedRecord,
     RawNewsEvent,
+    PREPARE_ACCEPTED,
+    PREPARE_CONFLICT,
+    PREPARE_DEDUP,
+    PREPARE_INVALID,
 )
 from news_vector_rollup.breaking_stream_intake.interval_dedup import (
     compute_article_content_hash,
@@ -80,31 +86,45 @@ class BreakingStreamIntakeService:
                 conn.execute("ROLLBACK;")
                 raise
 
-    def ingest_records(
+    def evaluate_records(
         self,
         records: list[dict[str, Any]],
         *,
         strict_conflicts: bool = False,
-        persist_windows: bool = True,
-    ) -> IntakeBatchResult:
-        accepted: list[NormalizedArticle] = []
-        dedup_skipped: list[str] = []
-        conflicts: list[IntervalConflictRecord] = []
-        invalid_records: list[dict[str, Any]] = []
-        staged_windows: dict[str, list[EffectiveWindow]] = {}
+    ) -> PreparationResult:
+        """Evaluate a raw batch (validation + TRAP-25 interval checks) without persisting windows.
+
+        The batch publish gateway uses this read-only pass so that its own registry can
+        own the atomic registration transaction and so retries can reuse the normalized
+        articles stored on batch items instead of being silently treated as window dedups.
+        """
+        prepared: list[PreparedRecord] = []
         new_windows: list[EffectiveWindow] = []
+        staged_windows: dict[str, list[EffectiveWindow]] = {}
 
         for idx, raw in enumerate(records):
             try:
                 event = RawNewsEvent.from_dict(raw)
             except (TypeError, ValueError) as exc:
-                invalid_records.append({"index": idx, "errors": [str(exc)]})
+                prepared.append(
+                    PreparedRecord(
+                        index=idx,
+                        status=PREPARE_INVALID,
+                        errors=[str(exc)],
+                    )
+                )
                 continue
 
             errors = validate_raw_event(event, self.embedding_dim)
             if errors:
-                invalid_records.append(
-                    {"index": idx, "article_id": event.article_id, "errors": errors}
+                prepared.append(
+                    PreparedRecord(
+                        index=idx,
+                        status=PREPARE_INVALID,
+                        article_id=event.article_id,
+                        version=event.version,
+                        errors=errors,
+                    )
                 )
                 continue
 
@@ -120,24 +140,95 @@ class BreakingStreamIntakeService:
                 staged_windows[event.article_id] = self.list_article_windows(event.article_id)
 
             decision, conflict = detect_interval_conflict(candidate, staged_windows[event.article_id])
-            if decision == "dedup":
-                dedup_skipped.append(f"{event.article_id}@v{event.version}")
+            normalized = normalize_article(event, content_hash)
+            if decision == PREPARE_DEDUP:
+                # Same version + identical window/content already registered: the article is
+                # still buildable for this batch's own segment; no new interval row is owned.
+                prepared.append(
+                    PreparedRecord(
+                        index=idx,
+                        status=PREPARE_DEDUP,
+                        article_id=event.article_id,
+                        version=event.version,
+                        content_hash=content_hash,
+                        article=normalized,
+                        window=candidate,
+                    )
+                )
                 continue
             if decision == "conflict" and conflict is not None:
-                conflicts.append(conflict)
                 if strict_conflicts:
                     raise IntervalConflictError(
                         f"Effective interval conflict for {event.article_id} v{event.version}: {conflict.reason}",
                         conflict.to_dict(),
                     )
+                prepared.append(
+                    PreparedRecord(
+                        index=idx,
+                        status=PREPARE_CONFLICT,
+                        article_id=event.article_id,
+                        version=event.version,
+                        content_hash=content_hash,
+                        window=candidate,
+                        conflict=conflict,
+                    )
+                )
                 continue
 
             staged_windows[event.article_id].append(candidate)
             new_windows.append(candidate)
-            accepted.append(normalize_article(event, content_hash))
+            prepared.append(
+                PreparedRecord(
+                    index=idx,
+                    status=PREPARE_ACCEPTED,
+                    article_id=event.article_id,
+                    version=event.version,
+                    content_hash=content_hash,
+                    article=normalized,
+                    window=candidate,
+                )
+            )
 
-        if persist_windows and new_windows:
-            self._record_windows(new_windows)
+        return PreparationResult(records=prepared, new_windows=new_windows)
+
+    def prepare_records(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        strict_conflicts: bool = False,
+    ) -> PreparationResult:
+        """Public read-only alias of :meth:`evaluate_records` for orchestration layers."""
+        return self.evaluate_records(records, strict_conflicts=strict_conflicts)
+
+    def ingest_records(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        strict_conflicts: bool = False,
+        persist_windows: bool = True,
+    ) -> IntakeBatchResult:
+        evaluated = self.evaluate_records(records, strict_conflicts=strict_conflicts)
+
+        accepted: list[NormalizedArticle] = []
+        dedup_skipped: list[str] = []
+        conflicts: list[IntervalConflictRecord] = []
+        invalid_records: list[dict[str, Any]] = []
+
+        for prep in evaluated.records:
+            if prep.status == PREPARE_ACCEPTED and prep.article is not None:
+                accepted.append(prep.article)
+            elif prep.status == PREPARE_DEDUP and prep.window is not None:
+                dedup_skipped.append(f"{prep.article_id}@v{prep.window.version}")
+            elif prep.status == PREPARE_CONFLICT and prep.conflict is not None:
+                conflicts.append(prep.conflict)
+            elif prep.status == PREPARE_INVALID:
+                entry: dict[str, Any] = {"index": prep.index, "errors": list(prep.errors)}
+                if prep.article_id:
+                    entry["article_id"] = prep.article_id
+                invalid_records.append(entry)
+
+        if persist_windows and evaluated.new_windows:
+            self._record_windows(evaluated.new_windows)
 
         return IntakeBatchResult(
             accepted=accepted,

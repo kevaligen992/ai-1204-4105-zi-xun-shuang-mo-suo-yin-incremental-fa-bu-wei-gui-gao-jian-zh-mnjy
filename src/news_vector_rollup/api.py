@@ -8,7 +8,7 @@ import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from news_vector_rollup.cli import RollupRuntime
 from news_vector_rollup.core.segment_db import RollupError, ValidationError
@@ -23,6 +23,11 @@ API_ROUTES: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/compact", "summary": "Compact active segments and purge taken-down items"},
     {"method": "POST", "path": "/api/rollback", "summary": "Roll back active generation with compliance receipt"},
     {"method": "POST", "path": "/api/query", "summary": "Execute BM25 + INT8 quantized cosine fused search"},
+    {"method": "POST", "path": "/api/publish/batches", "summary": "Receipt-backed idempotent batch publish (same batch_id retries/resumes)"},
+    {"method": "GET", "path": "/api/publish/receipt/{batch_id}", "summary": "Read back a publish receipt by batch id"},
+    {"method": "GET", "path": "/api/publish/batches/{batch_id}", "summary": "Inspect batch state and per-item adjudication"},
+    {"method": "POST", "path": "/api/publish/recover", "summary": "Recover/resume all non-terminal publish batches"},
+    {"method": "POST", "path": "/api/publish/abort", "summary": "Conditionally roll back a non-terminal batch registration"},
 ]
 
 
@@ -45,7 +50,9 @@ def serve_request(
     body_bytes: bytes = b"",
 ) -> tuple[int, dict[str, Any]]:
     """Pure request dispatcher used by both ThreadingHTTPServer and unit tests."""
-    path = urlparse(raw_path).path.rstrip("/") or "/"
+    parsed_url = urlparse(raw_path)
+    path = parsed_url.path.rstrip("/") or "/"
+    query = parse_qs(parsed_url.query)
     verb = method.upper()
 
     try:
@@ -129,6 +136,68 @@ def serve_request(
             )
             return HTTPStatus.OK.value, response.to_dict()
 
+        # ------------------------------------------------------- M8 batch gateway
+        if verb == "POST" and path in (
+            "/api/publish/batches", "/api/publish/batch", "/api/publish",
+            "/api/publish-batch", "/api/batch/publish", "/api/batches/publish",
+        ):
+            payload = _parse_json_body(body_bytes)
+            batch_id = payload.get("batch_id") or payload.get("id") or payload.get("batch")
+            articles = payload.get("articles") or payload.get("records")
+            if not isinstance(batch_id, str) or not batch_id.strip():
+                raise ValidationError("'batch_id' must be a non-empty string")
+            if not isinstance(articles, list):
+                raise ValidationError("'articles' must be a list of breaking news objects")
+            receipt = runtime.batch_publish.publish(
+                batch_id.strip(),
+                articles,
+                strict_conflicts=bool(payload.get("strict_conflicts", False)),
+            )
+            return HTTPStatus.OK.value, receipt.to_dict()
+
+        if verb == "GET" and path == "/api/publish/receipt":
+            batch_id = (query.get("batch_id") or query.get("id") or [""])[0]
+            if not batch_id:
+                raise ValidationError("'batch_id' query parameter is required")
+            return HTTPStatus.OK.value, runtime.batch_publish.get_receipt(batch_id).to_dict()
+
+        if verb == "GET" and (
+            path.startswith("/api/publish/receipt/")
+            or path.startswith("/api/publish/receipts/")
+            or path.startswith("/api/receipt/")
+        ):
+            prefix = next(
+                p for p in (
+                    "/api/publish/receipts/", "/api/publish/receipt/", "/api/receipt/",
+                )
+                if path.startswith(p)
+            )
+            batch_id = unquote(path[len(prefix):].strip("/"))
+            return HTTPStatus.OK.value, runtime.batch_publish.get_receipt(batch_id).to_dict()
+
+        if verb == "GET" and path.startswith("/api/publish/batches/"):
+            batch_id = unquote(path[len("/api/publish/batches/"):].strip("/"))
+            return HTTPStatus.OK.value, runtime.batch_publish.get_batch_status(batch_id)
+
+        if verb == "POST" and path in (
+            "/api/publish/recover", "/api/publish/recovery",
+            "/api/batch/recover", "/api/batches/recover",
+        ):
+            payload = _parse_json_body(body_bytes)
+            report = runtime.batch_publish.recover(batch_id=payload.get("batch_id"))
+            return HTTPStatus.OK.value, report.to_dict()
+
+        if verb == "POST" and path == "/api/publish/abort":
+            payload = _parse_json_body(body_bytes)
+            batch_id = payload.get("batch_id")
+            if not isinstance(batch_id, str) or not batch_id.strip():
+                raise ValidationError("'batch_id' is required for abort")
+            receipt = runtime.batch_publish.abort_batch(
+                batch_id.strip(),
+                reason=str(payload.get("reason", "api_abort")),
+            )
+            return HTTPStatus.OK.value, receipt.to_dict()
+
         return HTTPStatus.NOT_FOUND.value, {
             "error_code": "NOT_FOUND",
             "message": f"No route registered for {verb} {path}",
@@ -184,9 +253,18 @@ def main(argv: list[str] | None = None) -> int:
         "--snapshots",
         default=os.environ.get("ROLLUP_SNAPSHOT_DIR", "/tmp/news_vector_snapshots"),
     )
+    parser.add_argument(
+        "--receipts",
+        default=os.environ.get("ROLLUP_RECEIPT_DIR"),
+        help="Directory for atomic batch publish receipts (defaults next to the SQLite DB)",
+    )
     args = parser.parse_args(argv)
 
-    runtime = RollupRuntime(db_path=args.db, snapshot_dir=args.snapshots)
+    runtime = RollupRuntime(
+        db_path=args.db,
+        snapshot_dir=args.snapshots,
+        receipt_dir=args.receipts,
+    )
     server = create_server(runtime, host=args.host, port=args.port)
     try:
         server.serve_forever()
