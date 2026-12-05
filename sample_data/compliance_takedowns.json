@@ -1,0 +1,10 @@
+{
+  "takedowns": [
+    {
+      "article_id": "news-20261204-003",
+      "reason": "confirmed_financial_rumor_retraction",
+      "operator_id": "duty-editor-07",
+      "severity": "P0"
+    }
+  ]
+}

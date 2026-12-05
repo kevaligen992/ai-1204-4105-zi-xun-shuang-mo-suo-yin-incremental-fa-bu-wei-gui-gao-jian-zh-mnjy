@@ -1,0 +1,18 @@
+{
+  "queries": [
+    {
+      "name": "finance_liquidity_rumor_check",
+      "query_text": "银行 降准 房贷 流动性",
+      "query_vector": [0.81, 0.44, -0.13, 0.27, 0.01, 0.61, -0.20, 0.34],
+      "top_k": 5,
+      "relevant_article_ids": ["news-20261204-001", "news-20261204-002", "news-20261204-006"]
+    },
+    {
+      "name": "quant_vector_tech_query",
+      "query_text": "INT8 量化 向量 倒排 芯片",
+      "query_vector": [-0.31, 0.79, 0.66, -0.08, 0.50, 0.04, 0.46, -0.27],
+      "top_k": 4,
+      "relevant_article_ids": ["news-20261204-004", "news-20261204-007"]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "service_name": "news_vector_rollup",
+  "embedding_dim": 8,
+  "bm25": {
+    "k1": 1.4,
+    "b": 0.72,
+    "zscore_floor": 1e-9
+  },
+  "quantization": {
+    "mode": "asymmetric",
+    "bits": 8,
+    "scale_floor": 1e-8,
+    "preserve_zero_point": true
+  },
+  "compaction": {
+    "max_delta_segments_before_rollup": 3,
+    "purge_taken_down_articles": true,
+    "cache_capacity": 32
+  },
+  "rank_fusion": {
+    "strategy": "rrf_calibrated",
+    "rrf_k": 60,
+    "lexical_weight": 0.48,
+    "vector_weight": 0.52,
+    "default_top_k": 5
+  },
+  "compliance": {
+    "require_optimistic_lock": true,
+    "enforce_takedown_on_rollback": true
+  }
+}

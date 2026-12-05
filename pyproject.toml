@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "news-vector-rollup"
+version = "1.0.0"
+description = "Near-realtime inverted and INT8 quantized vector dual-index incremental publisher, compliance takedown barrier, and segment compaction rollback service."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+news-vector-rollup = "news_vector_rollup.cli:main"

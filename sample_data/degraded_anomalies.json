@@ -1,0 +1,61 @@
+{
+  "description": "Dirty and degraded breaking news scenario covering interval overlap, huge TF offsets, zero embeddings, stale lock commits, empty-relevant queries, and cache invalidation.",
+  "articles": [
+    {
+      "article_id": "deg-001",
+      "version": 1,
+      "title": "快讯 零向量降级稿件 突发气象预警",
+      "body": "上游编码器超时导致该突发稿件向量全零，需在量化与检索阶段安全降级不触发除零或NaN。",
+      "channel": "breaking",
+      "publish_ts": 1764830000,
+      "effective_from": 1764830000,
+      "effective_to": 1764833600,
+      "hot_score": 71.0,
+      "embedding": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    },
+    {
+      "article_id": "deg-002",
+      "version": 1,
+      "title": "超高偏移词频基准稿件 A 算力 量化",
+      "body": "测试 Welford 单遍方差计算在超大常数偏移词频下的数值稳定性。",
+      "channel": "tech",
+      "publish_ts": 1764830100,
+      "effective_from": 1764830100,
+      "effective_to": 1764833700,
+      "hot_score": 72.0,
+      "embedding": [0.45, 0.0, -0.32, 0.18, 0.61, 0.0, 0.27, -0.14],
+      "term_boosts": {"offset_metric": 1000000001.0}
+    },
+    {
+      "article_id": "deg-003",
+      "version": 1,
+      "title": "超高偏移词频基准稿件 B 算力 量化",
+      "body": "测试 Welford 单遍方差计算在超大常数偏移词频下的数值稳定性与极小方差分辨。",
+      "channel": "tech",
+      "publish_ts": 1764830200,
+      "effective_from": 1764830200,
+      "effective_to": 1764833800,
+      "hot_score": 73.0,
+      "embedding": [0.44, 0.0, -0.30, 0.19, 0.60, 0.0, 0.25, -0.12],
+      "term_boosts": {"offset_metric": 1000000003.0}
+    },
+    {
+      "article_id": "deg-001",
+      "version": 2,
+      "title": "重叠生效区间冲突稿件 应被拦截",
+      "body": "同一稿件的新版本生效起始时间落在旧版本区间内，应触发 TRAP-25 冲突告警而非静默覆盖。",
+      "channel": "breaking",
+      "publish_ts": 1764831800,
+      "effective_from": 1764831800,
+      "effective_to": 1764837200,
+      "hot_score": 75.0,
+      "embedding": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    }
+  ],
+  "empty_relevant_query": {
+    "query_text": "未知冷门关键词xyz999",
+    "query_vector": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "top_k": 5,
+    "relevant_article_ids": []
+  }
+}
